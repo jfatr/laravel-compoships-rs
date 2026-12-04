@@ -305,7 +305,28 @@ pub async fn seed() -> laravel::Result<()> {
             time(4, "CCC", 1, "thu"),
         ],
     )
-    .await
+    .await?;
+    restart_sequences().await
+}
+
+/// Moves PostgreSQL's key sequences past the seeded keys, which the rows set themselves, so a
+/// create gets a new key. `refresh_database` empties the tables but keeps the sequences.
+async fn restart_sequences() -> laravel::Result<()> {
+    const TABLES: [&str; 6] = [
+        "select setval(pg_get_serial_sequence('users', 'id'), (select max(id) from users))",
+        "select setval(pg_get_serial_sequence('allocations', 'id'), (select max(id) from allocations))",
+        "select setval(pg_get_serial_sequence('tracking_tasks', 'id'), (select max(id) from tracking_tasks))",
+        "select setval(pg_get_serial_sequence('spaces', 'id'), (select max(id) from spaces))",
+        "select setval(pg_get_serial_sequence('pickup_points', 'id'), (select max(id) from pickup_points))",
+        "select setval(pg_get_serial_sequence('pickup_times', 'id'), (select max(id) from pickup_times))",
+    ];
+    let mut transaction = db::begin().await?;
+    if transaction.driver() == db::Driver::Postgres {
+        for sql in TABLES {
+            transaction.query(sql).statement().await?;
+        }
+    }
+    transaction.commit().await
 }
 
 /// Record the SQL of every query from now on.

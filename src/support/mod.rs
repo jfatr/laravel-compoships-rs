@@ -87,7 +87,10 @@ pub(crate) fn count<N: Model>(
     parent: &CompositeKey,
 ) -> laravel::Result<Expr> {
     let (rows, counted) = correlated(query, related, parent_table, parent)?;
+    // An ordering from `constrain` means nothing to a count, and PostgreSQL rejects it next to an
+    // aggregate without `group by`.
     Ok(rows
+        .unordered()
         .select([col(counted).count().alias("aggregate")])
         .into_expr())
 }

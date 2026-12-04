@@ -379,11 +379,16 @@ pub async fn constraints_apply_everywhere() -> laravel::Result<()> {
     let loaded = relation.eager_load(&allocations().await?).await?;
     assert_eq!(loaded[0].ids(), [2]);
 
+    // The relation orders its rows; a count drops the ordering, which PostgreSQL rejects next to
+    // an aggregate.
+    let queries = record_queries();
     let with = Allocation::query()
         .filter(relation.count()?.ge(2))
         .get()
         .await?;
     assert!(with.is_empty());
+    let recorded = take(&queries);
+    assert!(!recorded[0].contains("order by"), "{recorded:#?}");
 
     let only_a =
         Allocation::tracking_tasks().constrain(|query| query.filter(TrackingTask::label.eq("a")));
