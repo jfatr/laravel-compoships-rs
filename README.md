@@ -24,9 +24,15 @@ application.
 
 ## Example
 
-```rust,ignore
+The first argument is the related model's query function, in place of compoships' `Task::class`:
+laravel-rust's `Model` trait has no generic `query()`. A key is an array of columns or a single
+column (`has_one(Space::query, "booking_id", "booking_id")`). The keys are checked when the relation
+runs: keys of different lengths, or a column the model doesn't have, return an error. A key column
+may be `i64` on one side and `Option<i64>` on the other.
+
+```rust,no_run
 use laravel::model::model;
-use laravel_compoships::{BelongsTo, HasMany, belongs_to, has_many};
+use laravel_compoships::{BelongsTo, CompositeKey, HasMany, belongs_to, has_many};
 
 #[model]
 pub struct User {
@@ -38,15 +44,23 @@ pub struct User {
 #[model]
 pub struct Task {
     pub id: i64,
-    pub team_id: i64,
-    pub category_id: i64,
+    // Nullable, so a task can be dissociated from its user.
+    pub team_id: Option<i64>,
+    pub category_id: Option<i64>,
     pub title: String,
+    pub done: bool,
+    pub urgent: bool,
 }
 
 impl User {
     /// `$this->hasMany(Task::class, ['team_id', 'category_id'], ['team_id', 'category_id'])`
     pub fn tasks() -> HasMany<User, Task> {
         has_many(Task::query, ["team_id", "category_id"], ["team_id", "category_id"])
+    }
+
+    /// `$this->tasks()->where('done', false)`, on every query of the relation
+    pub fn open_tasks() -> HasMany<User, Task> {
+        User::tasks().constrain(|query| query.filter(Task::done.eq(false)))
     }
 }
 
@@ -56,62 +70,60 @@ impl Task {
         belongs_to(User::query, ["team_id", "category_id"], ["team_id", "category_id"])
     }
 }
-```
 
-The first argument is the related model's query function, in place of compoships' `Task::class`:
-laravel-rust's `Model` trait has no generic `query()`. A key is an array of columns or a single
-column (`has_one(Space::query, "booking_id", "booking_id")`). The keys are checked when the relation
-runs: keys of different lengths, or a column the model doesn't have, return an error.
+async fn usage(user: User, mut other_task: Task) -> laravel::Result<()> {
+    // $user->tasks
+    let tasks: Vec<Task> = User::tasks().get(&user).await?;
 
-```rust,ignore
-// $user->tasks
-let tasks: Vec<Task> = User::tasks().get(&user).await?;
+    // $user->tasks()->where('done', false)->get()
+    let open = User::tasks().query(&user)?.filter(Task::done.eq(false)).get().await?;
 
-// $user->tasks()->where('done', false)->get()
-let open = User::tasks().query(&user)?.filter(Task::done.eq(false)).get().await?;
+    // User::with('tasks')->get(): one query for every user
+    let users = User::query().get().await?;
+    let per_user: Vec<Vec<Task>> = User::tasks().eager_load(&users).await?;
+    let recent = User::tasks()
+        .eager_load_with(&users, |query| query.order_by(Task::id.desc()))
+        .await?;
 
-// User::with('tasks')->get(): one query for every user
-let users = User::query().get().await?;
-let tasks: Vec<Vec<Task>> = User::tasks().eager_load(&users).await?;
-let recent = User::tasks()
-    .eager_load_with(&users, |query| query.order_by(Task::id.desc()))
-    .await?;
+    // Task::with('user')->get(), for the tasks of `$user->tasks` above
+    let owners: Vec<Option<User>> = Task::user().eager_load(&tasks).await?;
 
-// Task::with('user')->get()
-let owners: Vec<Option<User>> = Task::user().eager_load(&tasks).await?;
+    // User::has('tasks'), User::doesntHave('tasks'), User::whereHas('tasks', ...), User::has('tasks', '>=', 3)
+    let busy = User::query().filter(User::tasks().exists()?).get().await?;
+    let idle = User::query().filter(!User::tasks().exists()?).get().await?;
+    let urgent = User::query().filter(User::tasks().exists_where(Task::urgent.eq(true))?).get().await?;
+    let swamped = User::query().filter(User::tasks().count()?.ge(3)).get().await?;
 
-// User::has('tasks'), User::doesntHave('tasks'), User::whereHas('tasks', ...), User::has('tasks', '>=', 3)
-let busy = User::query().filter(User::tasks().exists()?).get().await?;
-let idle = User::query().filter(!User::tasks().exists()?).get().await?;
-let urgent = User::query().filter(User::tasks().exists_where(Task::urgent.eq(true))?).get().await?;
-let swamped = User::query().filter(User::tasks().count()?.ge(3)).get().await?;
+    // $user->tasks()->create(['title' => ...]), ->save($task), ->saveMany($tasks)
+    let mut task = User::tasks()
+        .create(&user, |values| {
+            values.set("title", "Write the README").set("done", false).set("urgent", false)
+        })
+        .await?;
+    User::tasks().save(&user, &mut other_task).await?;
 
-// $user->tasks()->create(['title' => ...]), ->save($task), ->saveMany($tasks)
-let task = User::tasks().create(&user, |values| values.set("title", "Write the README")).await?;
-User::tasks().save(&user, &mut other_task).await?;
+    // $task->user()->associate($user)->save(), $task->user()->dissociate()->save()
+    Task::user().associate(&mut task, &user).await?;
+    Task::user().dissociate(&mut task).await?;
 
-// $task->user()->associate($user)->save(), $task->user()->dissociate()->save()
-Task::user().associate(&mut task, &user).await?;
-Task::user().dissociate(&mut task).await?;
-
-// A query's tuple whereIn: Task::whereIn(['team_id', 'category_id'], [[1, 2], [1, 3]])
-let key = CompositeKey::new(["team_id", "category_id"]);
-let some = Task::query().filter(key.is_in("tasks", [[1_i64, 2], [1, 3]])?).get().await?;
-```
-
-`constrain` adds clauses to every query of a relation (lazy loads, eager loads, `exists`,
-`count`), as constraints chained onto the PHP relation method:
-
-```rust,ignore
-pub fn open_tasks() -> HasMany<User, Task> {
-    User::tasks().constrain(|query| query.filter(Task::done.eq(false)))
+    // A query's tuple whereIn: Task::whereIn(['team_id', 'category_id'], [[1, 2], [1, 3]])
+    let key = CompositeKey::new(["team_id", "category_id"]);
+    let some = Task::query().filter(key.is_in("tasks", [[1_i64, 2], [1, 3]])?).get().await?;
+    Ok(())
 }
 ```
+
+The README's Rust blocks run as doctests (`cargo test --doc`), so the example stays in step with
+the crate.
+
+`constrain` adds clauses to every query of a relation (lazy loads, eager loads, `exists`,
+`count`), as constraints chained onto the PHP relation method: `User::open_tasks` above.
 
 ### Factories
 
 compoships' `ComposhipsFactory` trait lets a factory's `has` create children through a composite
-relation. A relation's `creating` returns the callback for the factory's `after_creating`:
+relation. A relation's `creating` returns the callback for the factory's `after_creating` (not
+compiled: `Allocation` and `TrackingTask` are the test suite's models):
 
 ```rust,ignore
 let allocation = Allocation::factory()

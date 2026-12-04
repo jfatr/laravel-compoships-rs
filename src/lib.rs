@@ -66,3 +66,8 @@ mod support;
 pub use crate::belongs_to::{BelongsTo, belongs_to};
 pub use crate::has::{Creating, HasMany, HasOne, has_many, has_one};
 pub use crate::support::{CompositeKey, IntoCompositeKey, KeyPart, KeyTuple};
+
+/// The README's examples, compiled as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
