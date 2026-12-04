@@ -437,6 +437,9 @@ macro_rules! scenario_tests {
             factory_children,
             composite_is_in,
             wrong_definitions,
+            eager_loading_one_column_over_a_thousand_parents,
+            save_through_primary_key,
+            save_of_a_deleted_row,
         );
     };
     ($attributes:tt app = $app:path; $($name:ident),+ $(,)?) => {

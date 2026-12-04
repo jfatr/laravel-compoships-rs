@@ -75,7 +75,7 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
         Ok(if key.is_null() {
             query.filter(never())
         } else {
-            query.filter(self.foreign.equals(N::META.table, &key))
+            query.filter(self.foreign.equals(N::META.table, &key)?)
         })
     }
 
@@ -108,7 +108,7 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
         }
         let query = clauses(self.related_query());
         for chunk in distinct.chunks(self.foreign.chunk()) {
-            let condition = self.foreign.is_in_tuples(N::META.table, chunk);
+            let condition = self.foreign.is_in_tuples(N::META.table, chunk)?;
             for related in query.clone().filter(condition).get().await? {
                 let key = self.foreign.tuple_of(&related)?;
                 dictionary.entry(key).or_default().push(related);
@@ -146,7 +146,7 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
     /// Writes `parent`'s key into `related`'s foreign columns, as compoships' `save`.
     pub(crate) async fn save(&self, parent: &P, related: &mut N) -> laravel::Result<()> {
         let key = self.parent_key(parent)?;
-        model::update(related, model::with_key(Values::new(), &self.foreign, &key)).await
+        model::update(related, &self.foreign, key.values()).await
     }
 
     /// The `after_creating` callback that creates `children` for each parent a factory creates.
@@ -164,11 +164,7 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
             Box::pin(async move {
                 let key = relation.parent_key(&parent)?;
                 for mut child in children.create().await? {
-                    model::update(
-                        &mut child,
-                        model::with_key(Values::new(), &relation.foreign, &key),
-                    )
-                    .await?;
+                    model::update(&mut child, &relation.foreign, key.values()).await?;
                 }
                 Ok(())
             })

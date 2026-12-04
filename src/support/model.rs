@@ -5,7 +5,7 @@
 //! either. So writes go through the public `Values` API on a query of the model's table: an insert,
 //! or an update of the model's row by key, and the row is read back as a model (`M: FromRow`).
 
-use laravel::db::{self, Builder, Values, col};
+use laravel::db::{self, Builder, Value, Values, col};
 use laravel::model::{KeySource, Model, ModelKey};
 
 use crate::support::composite::CompositeKey;
@@ -74,16 +74,40 @@ pub(crate) async fn insert<M: Model>(values: Values) -> laravel::Result<M> {
     })
 }
 
-/// Writes `values` and `updated_at` to `model`'s row, by key, and replaces `model` with the row
-/// read back.
-pub(crate) async fn update<M: Model>(model: &mut M, values: Values) -> laravel::Result<()> {
+/// Writes `values`, one per column of `columns`, and `updated_at` to `model`'s row, by key, and
+/// replaces `model` with the row read back.
+///
+/// When `columns` holds the model's primary key, the row is read back by its new key.
+pub(crate) async fn update<M: Model>(
+    model: &mut M,
+    columns: &CompositeKey,
+    values: &[Value<'static>],
+) -> laravel::Result<()> {
     let key = M::META.key.get(model).clone();
-    let values = match M::META.updated_at {
-        Some(stamp) => values.set(stamp.name, laravel::now().timestamp()),
-        None => values,
+    let mut written = Values::new();
+    let mut new_key = None;
+    for (column, value) in columns.columns().iter().zip(values) {
+        if column == M::META.key.name() {
+            new_key = Some(value.clone());
+        }
+        written = written.set(column, value.clone());
+    }
+    if let Some(stamp) = M::META.updated_at {
+        written = written.set(stamp.name, laravel::now().timestamp());
+    }
+    let affected = row::<M>(key.clone())?.update(written).await?;
+    // No row matched: it's gone, and reading back by a new key could find another row. MySQL also
+    // counts no row when the values didn't change, so that row still exists by its key.
+    if affected == 0 && row::<M>(key.clone())?.first::<M>().await?.is_none() {
+        return Err(laravel::Error::msg(format!(
+            "the `{}` row is gone",
+            M::META.name
+        )));
+    }
+    let fresh: Option<M> = match new_key {
+        Some(new_key) => row::<M>(new_key)?.first().await?,
+        None => row::<M>(key)?.first().await?,
     };
-    row::<M>(key.clone())?.update(values).await?;
-    let fresh: Option<M> = row::<M>(key)?.first().await?;
     *model = fresh.ok_or_else(|| {
         laravel::Error::msg(format!("can't read the `{}` back by its key", M::META.name))
     })?;

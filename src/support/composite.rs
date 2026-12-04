@@ -103,9 +103,13 @@ impl CompositeKey {
 
     /// The condition that the key's columns of `table` hold `tuple`: `column = ?` for each value,
     /// and `column is null` for a NULL, as Eloquent's `where($column, null)`.
-    #[must_use]
-    pub fn equals(&self, table: &str, tuple: &KeyTuple) -> Condition {
-        db::all(
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `tuple` doesn't have one value per column of the key.
+    pub fn equals(&self, table: &str, tuple: &KeyTuple) -> laravel::Result<Condition> {
+        self.check_tuple(tuple)?;
+        Ok(db::all(
             self.qualified(table)
                 .into_iter()
                 .zip(tuple.parts().iter().zip(tuple.values()))
@@ -113,16 +117,17 @@ impl CompositeKey {
                     Some(_) => col(column).eq(value.clone()),
                     None => col(column).is_null(),
                 }),
-        )
+        ))
     }
 
     /// The condition that the key's columns of `table` hold one of `tuples`, as compoships'
     /// `whereIn(['team_id', 'category_id'], [[1, 2], [1, 3]])`.
     ///
-    /// Each tuple gives one value per column, in order. An empty list matches no row. The
-    /// condition is a disjunction of conjunctions, `(a = ? and b = ?) or (...)`, which every
-    /// database runs and which compares a NULL value with `is null`, as compoships does when a
-    /// tuple holds NULL.
+    /// Each tuple gives one value per column, in order. An empty list matches no row. A key of one
+    /// column gives `column in (?, ...)`, as Eloquent's `whereIn`, with `or column is null` when a
+    /// tuple is NULL. A key of several columns gives a disjunction of conjunctions,
+    /// `(a = ? and b = ?) or (...)`, which every database runs and which compares a NULL value with
+    /// `is null`, as compoships does when a tuple holds NULL.
     ///
     /// # Errors
     ///
@@ -135,30 +140,57 @@ impl CompositeKey {
     {
         let tuples = tuples
             .into_iter()
-            .map(|tuple| {
-                let values: Vec<Value<'static>> = tuple.into_iter().map(Into::into).collect();
-                if values.len() != self.len() {
-                    return Err(laravel::Error::msg(format!(
-                        "a composite `is_in` takes tuples of {} values (columns: {}), got {}",
-                        self.len(),
-                        self.columns.join(", "),
-                        values.len(),
-                    )));
-                }
-                KeyTuple::new(values, &self.columns)
-            })
+            .map(|tuple| KeyTuple::new(tuple.into_iter().map(Into::into).collect(), &self.columns))
             .collect::<laravel::Result<Vec<_>>>()?;
-        Ok(self.is_in_tuples(table, &tuples))
+        self.is_in_tuples(table, &tuples)
     }
 
     /// [`is_in`](Self::is_in) for tuples already read, such as a model's
     /// [`tuple_of`](Self::tuple_of). An empty list matches no row.
-    #[must_use]
-    pub fn is_in_tuples(&self, table: &str, tuples: &[KeyTuple]) -> Condition {
-        if tuples.is_empty() {
-            return never();
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a tuple doesn't have one value per column of the key.
+    pub fn is_in_tuples(&self, table: &str, tuples: &[KeyTuple]) -> laravel::Result<Condition> {
+        for tuple in tuples {
+            self.check_tuple(tuple)?;
         }
-        db::any(tuples.iter().map(|tuple| self.equals(table, tuple)))
+        if tuples.is_empty() {
+            return Ok(never());
+        }
+        if let [column] = self.qualified(table).as_slice() {
+            // One column: `in (...)` rather than a chain of `or`, which SQLite parses into a tree as
+            // deep as the chain and refuses past 1000 terms.
+            let values: Vec<Value<'static>> = tuples
+                .iter()
+                .filter(|tuple| !tuple.is_null())
+                .map(|tuple| tuple.values()[0].clone())
+                .collect();
+            let null = tuples.iter().any(KeyTuple::is_null);
+            return Ok(match (values.is_empty(), null) {
+                (true, _) => col(column).is_null(),
+                (false, false) => col(column).is_in(values),
+                (false, true) => db::any([col(column).is_in(values), col(column).is_null()]),
+            });
+        }
+        tuples
+            .iter()
+            .map(|tuple| self.equals(table, tuple))
+            .collect::<laravel::Result<Vec<_>>>()
+            .map(db::any)
+    }
+
+    /// Checks that `tuple` has one value per column of the key.
+    fn check_tuple(&self, tuple: &KeyTuple) -> laravel::Result<()> {
+        if tuple.parts().len() == self.len() {
+            return Ok(());
+        }
+        Err(laravel::Error::msg(format!(
+            "the key ({}) takes tuples of {} values, got {}",
+            self.columns.join(", "),
+            self.len(),
+            tuple.parts().len(),
+        )))
     }
 
     /// The condition that the key's columns of `table` equal `other`'s columns of `other_table`,

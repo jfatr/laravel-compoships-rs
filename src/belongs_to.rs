@@ -5,7 +5,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use laravel::db::{Builder, Condition, Expr, IntoCondition, Values};
+use laravel::db::{Builder, Condition, Expr, IntoCondition};
 use laravel::model::Model;
 
 use crate::has_one_or_many::Constraint;
@@ -114,7 +114,7 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
         Ok(if key.is_null() {
             query.filter(never())
         } else {
-            query.filter(self.owner.equals(N::META.table, &key))
+            query.filter(self.owner.equals(N::META.table, &key)?)
         })
     }
 
@@ -131,7 +131,7 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
     /// eager loading (`with`, `load`).
     ///
     /// The query matches the children's distinct keys with `(a = ? and b = ?) or (...)`, `is null`
-    /// for a NULL part. A child whose foreign columns are all NULL gets `None`. When several
+    /// for a NULL part (`column in (...)` for a key of one column). A child whose foreign columns are all NULL gets `None`. When several
     /// related rows hold a child's key, the last one in the query's order wins, as compoships'
     /// dictionary. A query binds at most 1000 values, so many children run several queries.
     ///
@@ -173,7 +173,7 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
         if !distinct.is_empty() {
             let query = clauses(self.related_query());
             for chunk in distinct.chunks(self.owner.chunk()) {
-                let condition = self.owner.is_in_tuples(N::META.table, chunk);
+                let condition = self.owner.is_in_tuples(N::META.table, chunk)?;
                 for related in query.clone().filter(condition).get().await? {
                     dictionary.insert(self.owner.tuple_of(&related)?, related);
                 }
@@ -236,8 +236,10 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
     /// `associate` followed by `save`.
     ///
     /// compoships' `associate` only sets the attributes, to save later. laravel-rust sets columns
-    /// by name only through `update_values`, so this writes them at once: it sets `updated_at`,
-    /// runs no hooks and dispatches no event.
+    /// by name only through `Values`, so this writes them at once, by an update of the model's
+    /// table by key: it sets `updated_at`, runs no hooks and dispatches no event. Only the foreign
+    /// columns are written, and `child` is then replaced by the row read back: write any other
+    /// change with the model's own `update()` first.
     ///
     /// # Errors
     ///
@@ -245,11 +247,12 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
     pub async fn associate(&self, child: &mut C, owner: &N) -> laravel::Result<()> {
         self.check()?;
         let key = self.owner.tuple_of(owner)?;
-        model::update(child, model::with_key(Values::new(), &self.foreign, &key)).await
+        model::update(child, &self.foreign, key.values()).await
     }
 
     /// Sets `child`'s foreign columns to NULL and reads `child` back, as compoships' `dissociate`
-    /// followed by `save`. Like [`associate`](Self::associate), it writes at once.
+    /// followed by `save`. Like [`associate`](Self::associate), it writes at once, only the foreign
+    /// columns, with no hooks and no event.
     ///
     /// # Errors
     ///
@@ -258,15 +261,8 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
     pub async fn dissociate(&self, child: &mut C) -> laravel::Result<()> {
         self.check()?;
         let key = self.foreign.tuple_of(child)?;
-        let values = self
-            .foreign
-            .columns()
-            .iter()
-            .zip(key.values())
-            .fold(Values::new(), |values, (column, value)| {
-                values.set(column, null_like(value))
-            });
-        model::update(child, values).await
+        let nulls: Vec<_> = key.values().iter().map(null_like).collect();
+        model::update(child, &self.foreign, &nulls).await
     }
 }
 

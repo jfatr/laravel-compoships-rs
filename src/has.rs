@@ -148,8 +148,11 @@ macro_rules! shared {
             /// Writes `parent`'s key into `related`'s foreign columns and reads `related` back, as
             /// compoships' `save`.
             ///
-            /// The update goes through `update_values`: it sets `updated_at`, runs no hooks and
-            /// dispatches no event.
+            /// laravel-rust sets columns by name only through `Values`, so the foreign columns are
+            /// written by an update of the model's table, by key: it sets `updated_at`, runs no hooks
+            /// and dispatches no event. Only the foreign columns are written, and `related` is then
+            /// replaced by the row read back: laravel-rust models have no unsaved attributes, so
+            /// write any other change with the model's own `update()` first.
             ///
             /// # Errors
             ///
@@ -182,8 +185,9 @@ macro_rules! shared {
             /// ```
             ///
             /// The children are created by their own factory, then their foreign columns are set to
-            /// the parent's key. Their factory must give those columns a value when they are
-            /// required.
+            /// the parent's key, as [`save`](Self::save) writes them: no hooks run and no `Updated`
+            /// event is dispatched for that write. Their factory must give those columns a value when
+            /// they are required.
             pub fn creating(&self, children: Many<N>) -> Creating<P> {
                 Box::new(self.0.creating(children))
             }
@@ -250,7 +254,7 @@ impl<P: Model, N: Model> HasMany<P, N> {
     /// loading (`with`, `load`).
     ///
     /// The query matches the parents' distinct keys with `(a = ? and b = ?) or (...)`, `is null`
-    /// for a NULL part, so a parent whose key holds a NULL gets the related models that hold NULL
+    /// for a NULL part (`column in (...)` for a key of one column), so a parent whose key holds a NULL gets the related models that hold NULL
     /// in the same column. A parent whose key is all NULL gets none. Related models that several
     /// parents share are cloned for each. A query binds at most 1000 values, so many parents run
     /// several queries.

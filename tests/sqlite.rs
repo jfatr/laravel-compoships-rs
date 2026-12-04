@@ -5,7 +5,8 @@
 mod common;
 
 use common::*;
-use laravel_compoships::{CompositeKey, IntoCompositeKey, belongs_to, has_many};
+use laravel::db::Value;
+use laravel_compoships::{CompositeKey, IntoCompositeKey, KeyTuple, belongs_to, has_many};
 
 scenario_tests!(app = sqlite);
 
@@ -59,4 +60,22 @@ fn relations_debug_their_models_and_keys() {
     let relation =
         belongs_to::<TrackingTask, Allocation>(Allocation::query, ["booking_id"], ["booking_id"]);
     assert!(format!("{relation:?}").contains("BelongsTo"));
+}
+
+/// `equals`, `is_in_tuples` and `is_in` refuse a tuple without one value per column, instead of
+/// dropping the key columns it leaves out, which would match every row of the columns it holds.
+#[test]
+fn tuple_arity_is_checked() {
+    let key = CompositeKey::new(["booking_id", "vehicle_id"]);
+    let short =
+        KeyTuple::new(vec![Value::BigInteger(Some(1))], &["booking_id".to_owned()]).unwrap();
+
+    let error = key.equals("allocations", &short).unwrap_err();
+    assert!(error.to_string().contains("got 1"), "{error}");
+    let error = key
+        .is_in_tuples("allocations", std::slice::from_ref(&short))
+        .unwrap_err();
+    assert!(error.to_string().contains("got 1"), "{error}");
+    let error = key.is_in("allocations", [[1_i64]]).unwrap_err();
+    assert!(error.to_string().contains("got 1"), "{error}");
 }

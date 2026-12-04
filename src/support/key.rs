@@ -3,6 +3,8 @@
 //! A key column's Rust type is only known as a [`Value`], and the parent's and the related model's
 //! columns may have different types (an `i32` and an `i64`, a `u64` and an `i64`), so each value is
 //! read into a [`KeyPart`] that compares integers of any width and sign, texts, UUIDs and ULIDs.
+//! That comparison groups the rows a query returned; the query itself compares the columns with
+//! their own database types.
 
 use std::hash::{Hash, Hasher};
 
@@ -10,8 +12,9 @@ use laravel::db::Value;
 
 /// One column's value of a composite key, comparable across integer widths and signs.
 ///
-/// Texts, UUIDs and ULIDs compare by their text, so a UUID column matches a text column that holds
-/// the same UUID.
+/// Texts, UUIDs and ULIDs compare by their text when rows are grouped by key in Rust. The database
+/// still compares the columns' own types: on PostgreSQL a `uuid` column doesn't match a `text`
+/// column (`operator does not exist: uuid = text`), so relate a UUID column to a UUID column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyPart {
     /// An integer of any width and sign.
@@ -61,8 +64,18 @@ impl KeyTuple {
     ///
     /// # Errors
     ///
-    /// Returns an error when a value can't be part of a key ([`KeyPart::from_value`]).
+    /// Returns an error when there isn't one value per column, or a value can't be part of a key
+    /// ([`KeyPart::from_value`]).
     pub fn new(values: Vec<Value<'static>>, columns: &[String]) -> laravel::Result<Self> {
+        if values.len() != columns.len() {
+            return Err(laravel::Error::msg(format!(
+                "a key of {} columns ({}) takes {} values, got {}",
+                columns.len(),
+                columns.join(", "),
+                columns.len(),
+                values.len(),
+            )));
+        }
         let parts = values
             .iter()
             .zip(columns)
@@ -145,6 +158,25 @@ mod tests {
         assert_eq!(narrow, wide);
         assert!(narrow.has_null());
         assert!(!narrow.is_null());
+    }
+
+    #[test]
+    fn a_tuple_takes_one_value_per_column() {
+        for values in [
+            vec![Value::Integer(Some(1))],
+            vec![
+                Value::Integer(Some(1)),
+                Value::Integer(Some(2)),
+                Value::Integer(Some(3)),
+            ],
+        ] {
+            let count = values.len();
+            let error = KeyTuple::new(values, &columns()).unwrap_err();
+            assert!(
+                error.to_string().contains(&format!("got {count}")),
+                "{error}"
+            );
+        }
     }
 
     #[test]

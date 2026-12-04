@@ -12,13 +12,15 @@ one, and this crate does the same for laravel-rust.
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
-laravel-compoships = { git = "https://github.com/jfatr/laravel-compoships-rs" }
+laravel-compoships = { git = "https://github.com/jfatr/laravel-compoships-rs", default-features = false }
 ```
 
 Requires Rust 1.99 and laravel-rust 0.2. The dependency on laravel-rust is a caret requirement, so
 it combines with any 0.2.x application. The crate's `database-sqlite` (default),
-`database-postgres` and `database-mysql` features only matter when it is built on its own; an
-application already picks its driver on its own `laravel` dependency.
+`database-postgres` and `database-mysql` features are for building it on its own: an application
+picks its driver on its own `laravel` dependency and takes this crate with
+`default-features = false`, or Cargo's feature unification adds SQLite to a PostgreSQL or MySQL
+application.
 
 ## Example
 
@@ -139,9 +141,10 @@ compoships supports nullable key columns, with the semantics this crate keeps:
   (`tracking_tasks.booking_id = ? and tracking_tasks.vehicle_id is null`).
 - **Eager load**: one query matches the parents' distinct keys,
   `(booking_id = ? and vehicle_id = ?) or (booking_id = ? and vehicle_id is null) or ...`, and the
-  results are grouped by key in Rust. A query binds at most 1000 values, laravel-rust's chunk size
-  for eager loads, so many parents run several queries. compoships switches to the same form when a
-  tuple holds NULL; it uses the row-value form `(a, b) in ((?, ?), ...)` otherwise, which laravel-rust's
+  results are grouped by key in Rust. A key of one column matches with `booking_id in (?, ...)`, as
+  Eloquent's `whereIn`. A query binds at most 1000 values, laravel-rust's chunk size for eager
+  loads, so many parents run several queries. compoships switches to the same form when a tuple
+  holds NULL; it uses the row-value form `(a, b) in ((?, ?), ...)` otherwise, which laravel-rust's
   public builder can't express.
 - **Existence and counts**: a correlated subquery pairs the columns,
   `exists (select ... where tracking_tasks.booking_id = allocations.booking_id and ...)`. When the
@@ -150,14 +153,17 @@ compoships supports nullable key columns, with the semantics this crate keeps:
 - **Writes** by column name go through `laravel::db::Values`: laravel-rust's builders that set a
   column by name are `#[doc(hidden)]`. `create` inserts into the model's table (with the timestamps
   and, for a UUID/ULID key, a new key) and reads the row back; `save`, `associate` and `dissociate`
-  update the row by key (with `updated_at`) and read it back. None of them runs the model's hooks
-  or dispatches its events.
+  write only the foreign columns, by an update of the row by key (with `updated_at`), and read the
+  row back, so a change to another field must be written with the model's own `update()` first.
+  None of them runs the model's hooks or dispatches its events, nor does the write of a factory's
+  children through `creating`.
 
 ## Composite keys for other crates
 
 `CompositeKey` (the columns), `KeyTuple` (a model's values for them) and `KeyPart` (one value,
 comparable across integer widths and signs) are public, with the conditions built on them
-(`equals`, `is_in`, `is_in_tuples`, `join_on`), so another crate can take composite keys: in PHP,
+(`equals`, `is_in`, `is_in_tuples`, `join_on`, which return an error when a tuple doesn't have one
+value per column), so another crate can take composite keys: in PHP,
 staudenmeir/eloquent-has-many-deep integrates with compoships for composite keys.
 
 ## Compared with compoships (PHP)
@@ -172,22 +178,22 @@ staudenmeir/eloquent-has-many-deep integrates with compoships for composite keys
 | Relation with only NULL values | relates nothing | relates nothing |
 | Eager loading (`with`, `load`) | ✓ | ✓ `eager_load`, `eager_load_with` (laravel-rust's `with`/`load` only know `#[model]` relations) |
 | Eager load chunking | — (`whereIn` with every tuple; Oracle chunks of 1000) | ✓ at most 1000 bound values per query |
-| Matching keys across types (`1` vs `"1"`) | by string concatenation (`implode('-')`), which can also collide (`"1-2"`) | integers of any width compare as integers, texts/UUIDs/ULIDs as text; `1` doesn't match `"1"`; no collisions |
+| Matching keys across types (`1` vs `"1"`) | by string concatenation (`implode('-')`), which can also collide (`"1-2"`) | integers of any width compare as integers, texts/UUIDs/ULIDs as text; `1` doesn't match `"1"`; no collisions. The query compares the columns' own types, so on PostgreSQL relate a `uuid` column to a `uuid` column, not to `text` |
 | `belongsTo` eager load with duplicate owner keys | last row wins | last row wins |
 | `has`, `doesntHave`, `whereHas` | ✓ | ✓ `exists`, `!exists`, `exists_where` |
 | `has('relation', '>=', n)` | ✓ | ✓ `count()?.ge(n)`, `count_where` |
 | `has` on a self-relation | ✓ (table alias) | ✓ (derived table) |
 | `withCount` | ✓ | — select it yourself: `count()` is an expression (model queries have no `add_select`) |
 | Constraints on the relation method | ✓ | ✓ `constrain` |
-| `create`, `save`, `saveMany` | ✓ | ✓ (writes by `Values`: no hooks, no events) |
+| `create`, `save`, `saveMany` | ✓ | ✓ (writes by `Values`: no hooks, no events; `save` writes only the foreign columns, so write other changes with the model's own `update()` first) |
 | `make` (unsaved instance) | ✓ | — (laravel-rust has no unsaved models) |
 | `createMany`, `firstOrCreate`, `updateOrCreate` through the relation | ✓ (Eloquent's) | — |
 | `upsert` through the relation | ✓ | — |
-| `associate` / `dissociate` | sets attributes | writes them at once and reads the row back |
+| `associate` / `dissociate` | sets attributes | writes only the foreign columns at once and reads the row back |
 | `withDefault` | ✓ | — (`get` returns `Option`) |
 | `ofMany` (`latestOfMany`, ...) on `hasOne` | ✓ | — (order with `constrain`: `has_one` returns the first row) |
 | `chaperone` / inverse relation | ✓ (Eloquent's) | — |
-| Tuple `whereIn` on a query | ✓ | ✓ `CompositeKey::is_in` (an empty list matches nothing; arity checked) |
+| Tuple `whereIn` on a query | ✓ | ✓ `CompositeKey::is_in`, `is_in_tuples` (an empty list matches nothing; arity checked: a tuple without one value per column is an error) |
 | `whereColumn` on arrays | ✓ | ✓ `CompositeKey::join_on` |
 | Factories (`ComposhipsFactory`) | ✓ `has()` | ✓ `after_creating(relation.creating(..))` |
 | Eager load of a column subset (`with('tasks:id,name')`) | keeps the key columns | — (laravel-rust models always read every column) |

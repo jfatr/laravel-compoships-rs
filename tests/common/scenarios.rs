@@ -575,3 +575,78 @@ pub async fn wrong_definitions() -> laravel::Result<()> {
 
     Ok(())
 }
+
+/// A key of one column over a thousand parents fits one chunk, and the query still runs on
+/// SQLite, which refuses a chain of a thousand `or`.
+pub async fn eager_loading_one_column_over_a_thousand_parents() -> laravel::Result<()> {
+    let rows: Vec<Values> = (1000..2000_i64)
+        .map(|id| Values::new().set("id", id).set("booking_id", id))
+        .collect();
+    db::table("allocations").insert(rows).await?;
+    db::table("spaces")
+        .insert(vec![Values::new().set("id", 1000).set("booking_id", 1999)])
+        .await?;
+
+    let parents = Allocation::query()
+        .filter(Allocation::id.ge(1000))
+        .order_by(Allocation::id)
+        .get()
+        .await?;
+    let loaded = Allocation::space().eager_load(&parents).await?;
+    assert_eq!(loaded.len(), 1000);
+    assert_eq!(loaded[999].as_ref().map(|space| space.id), Some(1000));
+    assert!(loaded[..999].iter().all(Option::is_none));
+    Ok(())
+}
+
+/// A relation whose foreign key holds the related model's primary key: `save` writes the new key
+/// and reads the row back by it.
+pub async fn save_through_primary_key() -> laravel::Result<()> {
+    db::table("allocations")
+        .insert(vec![
+            Values::new()
+                .set("id", 50)
+                .set("booking_id", 30)
+                .set("vehicle_id", 31),
+        ])
+        .await?;
+    let parent = allocation(50).await?;
+    let relation = laravel_compoships::has_one::<Allocation, TrackingTask>(
+        TrackingTask::query,
+        ["id", "vehicle_id"],
+        ["booking_id", "vehicle_id"],
+    );
+    let mut child = task(7).await?;
+    relation.save(&parent, &mut child).await?;
+    assert_eq!((child.id, child.vehicle_id), (30, Some(31)));
+    assert!(TrackingTask::find(7).await?.is_none());
+    Ok(())
+}
+
+/// `save` of a model whose row is gone fails, instead of reading back another row by the new key,
+/// and leaves the model as it was.
+pub async fn save_of_a_deleted_row() -> laravel::Result<()> {
+    db::table("allocations")
+        .insert(vec![
+            Values::new()
+                .set("id", 60)
+                .set("booking_id", 6)
+                .set("vehicle_id", 61),
+        ])
+        .await?;
+    let parent = allocation(60).await?;
+    let relation = laravel_compoships::has_one::<Allocation, TrackingTask>(
+        TrackingTask::query,
+        ["id", "vehicle_id"],
+        ["booking_id", "vehicle_id"],
+    );
+    let mut child = task(7).await?;
+    db::table("tracking_tasks")
+        .filter(TrackingTask::id.eq(7))
+        .delete()
+        .await?;
+    let error = relation.save(&parent, &mut child).await.unwrap_err();
+    assert!(error.to_string().contains("gone"), "{error}");
+    assert_eq!(child.id, 7);
+    Ok(())
+}

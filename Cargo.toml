@@ -15,8 +15,9 @@ name = "laravel_compoships"
 
 [features]
 default = ["database-sqlite"]
-# laravel-rust refuses its `database` layer without a driver. An application already enables one
-# on its own `laravel` dependency; these features only matter for building this crate on its own.
+# laravel-rust refuses its `database` layer without a driver. These features are for building this
+# crate on its own: an application enables its driver on its own `laravel` dependency and takes this
+# crate with `default-features = false`, or Cargo's feature unification adds SQLite to it.
 database-sqlite = ["laravel/database-sqlite"]
 database-postgres = ["laravel/database-postgres"]
 database-mysql = ["laravel/database-mysql"]
