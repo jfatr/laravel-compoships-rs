@@ -12,7 +12,7 @@ one, and this crate does the same for laravel-rust.
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
-laravel-compoships = { git = "https://github.com/jfatr/laravel-compoships-rs", default-features = false }
+laravel-compoships-rs = { git = "https://github.com/jfatr/laravel-compoships-rs", default-features = false }
 ```
 
 Requires Rust 1.99 and laravel-rust 0.2. The dependency on laravel-rust is a caret requirement, so

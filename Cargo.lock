@@ -1599,7 +1599,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-compoships"
+name = "laravel-compoships-rs"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",
