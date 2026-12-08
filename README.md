@@ -11,12 +11,12 @@ one, and this crate does the same for laravel-rust.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.2", features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
 laravel-compoships-rs = { git = "https://github.com/jfatr/laravel-compoships-rs", default-features = false }
 ```
 
-Requires Rust 1.99 and laravel-rust 0.2. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.2.x application. The crate's `database-sqlite` (default),
+Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.3.x application. The crate's `database-sqlite` (default),
 `database-postgres` and `database-mysql` features are for building it on its own: an application
 picks its driver on its own `laravel` dependency and takes this crate with
 `default-features = false`, or Cargo's feature unification adds SQLite to a PostgreSQL or MySQL

@@ -1,10 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The PHP package's test schema (`tests/Migration.php`), reduced to the tables its relation tests
 /// use. Every table has an `id` key, which laravel-rust models need: `pickup_points` and
 /// `pickup_times` have none in the PHP fixture. `notes` has a UUID key, which the application
 /// generates.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("users", |table| {
             table.id();
