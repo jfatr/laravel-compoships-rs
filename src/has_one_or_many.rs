@@ -1,6 +1,6 @@
 //! What `HasOne` and `HasMany` share, as compoships' `HasOneOrMany` trait.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -87,20 +87,8 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
         clauses: impl FnOnce(Builder<N>) -> Builder<N>,
     ) -> laravel::Result<Loaded<N>> {
         self.check()?;
-        let mut keys = Vec::with_capacity(parents.len());
-        let mut distinct = Vec::new();
-        let mut seen = HashSet::new();
-        for parent in parents {
-            let key = self.local.tuple_of(parent)?;
-            if key.is_null() {
-                keys.push(None);
-                continue;
-            }
-            if seen.insert(key.clone()) {
-                distinct.push(key.clone());
-            }
-            keys.push(Some(key));
-        }
+        let keys = self.local.eager_keys(parents)?;
+        let distinct = support::distinct_keys(&keys);
 
         let mut dictionary: HashMap<KeyTuple, Vec<N>> = HashMap::new();
         if distinct.is_empty() {
@@ -108,7 +96,9 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
         }
         let query = clauses(self.related_query());
         for chunk in distinct.chunks(self.foreign.chunk()) {
-            let condition = self.foreign.is_in_tuples(N::META.table, chunk)?;
+            let condition = self
+                .foreign
+                .tuple_condition(N::META.table, chunk.iter().copied())?;
             for related in query.clone().filter(condition).get().await? {
                 let key = self.foreign.tuple_of(&related)?;
                 dictionary.entry(key).or_default().push(related);

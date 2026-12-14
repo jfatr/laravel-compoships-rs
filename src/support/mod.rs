@@ -9,6 +9,8 @@ mod composite;
 mod key;
 pub(crate) mod model;
 
+use std::collections::HashSet;
+
 use laravel::db::{self, Builder, Condition, Expr, IntoExpr, col};
 use laravel::model::Model;
 
@@ -16,6 +18,16 @@ pub use self::composite::{CompositeKey, IntoCompositeKey};
 pub(crate) use self::composite::{never, same_arity};
 pub(crate) use self::key::null_like;
 pub use self::key::{KeyPart, KeyTuple};
+
+/// Borrow the first occurrence of each key in input order, as the framework's
+/// relationship loader does. Keep the original tuple for typed bindings.
+pub(crate) fn distinct_keys(keys: &[Option<KeyTuple>]) -> Vec<&KeyTuple> {
+    let mut seen = HashSet::new();
+    keys.iter()
+        .flatten()
+        .filter(|key| seen.insert(*key))
+        .collect()
+}
 
 /// The alias of the derived table that a self-relation's subquery reads, so the related query's
 /// table doesn't hide the parent's.
