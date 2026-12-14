@@ -152,21 +152,44 @@ impl CompositeKey {
     ///
     /// Returns an error when a tuple doesn't have one value per column of the key.
     pub fn is_in_tuples(&self, table: &str, tuples: &[KeyTuple]) -> laravel::Result<Condition> {
-        for tuple in tuples {
+        self.tuple_condition(table, tuples.iter())
+    }
+
+    /// Keep a slot for each input model, including those without a usable key.
+    pub(crate) fn eager_keys<M: Model>(
+        &self,
+        models: &[M],
+    ) -> laravel::Result<Vec<Option<KeyTuple>>> {
+        models
+            .iter()
+            .map(|model| {
+                let key = self.tuple_of(model)?;
+                Ok((!key.is_null()).then_some(key))
+            })
+            .collect()
+    }
+
+    /// Accept both contiguous tuples and distinct references into the input keys.
+    pub(crate) fn tuple_condition<'a>(
+        &self,
+        table: &str,
+        tuples: impl ExactSizeIterator<Item = &'a KeyTuple> + Clone,
+    ) -> laravel::Result<Condition> {
+        for tuple in tuples.clone() {
             self.check_tuple(tuple)?;
         }
-        if tuples.is_empty() {
+        if tuples.len() == 0 {
             return Ok(never());
         }
         if let [column] = self.qualified(table).as_slice() {
             // One column: `in (...)` rather than a chain of `or`, which SQLite parses into a tree as
             // deep as the chain and refuses past 1000 terms.
             let values: Vec<Value<'static>> = tuples
-                .iter()
+                .clone()
                 .filter(|tuple| !tuple.is_null())
                 .map(|tuple| tuple.values()[0].clone())
                 .collect();
-            let null = tuples.iter().any(KeyTuple::is_null);
+            let null = tuples.clone().any(KeyTuple::is_null);
             return Ok(match (values.is_empty(), null) {
                 (true, _) => col(column).is_null(),
                 (false, false) => col(column).is_in(values),
@@ -174,7 +197,6 @@ impl CompositeKey {
             });
         }
         tuples
-            .iter()
             .map(|tuple| self.equals(table, tuple))
             .collect::<laravel::Result<Vec<_>>>()
             .map(db::any)

@@ -190,6 +190,21 @@ mod tests {
     }
 
     #[test]
+    fn distinct_keys_borrow_the_first_binding_and_skip_missing_slots() {
+        let tuple = |value| KeyTuple::new(vec![value, Value::Text(None)], &columns()).unwrap();
+        let keys = [
+            Some(tuple(Value::Integer(Some(2)))),
+            None,
+            Some(tuple(Value::BigInteger(Some(1)))),
+            Some(tuple(Value::BigInteger(Some(2)))),
+        ];
+        let distinct = crate::support::distinct_keys(&keys);
+        assert_eq!(distinct.len(), 2);
+        assert!(std::ptr::eq(distinct[0], keys[0].as_ref().unwrap()));
+        assert!(std::ptr::eq(distinct[1], keys[2].as_ref().unwrap()));
+    }
+
+    #[test]
     fn all_null() {
         let tuple =
             KeyTuple::new(vec![Value::Integer(None), Value::Text(None)], &columns()).unwrap();

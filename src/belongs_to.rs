@@ -1,6 +1,6 @@
 //! `BelongsTo` on composite keys.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -154,26 +154,16 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
         clauses: impl FnOnce(Builder<N>) -> Builder<N>,
     ) -> laravel::Result<Vec<Option<N>>> {
         self.check()?;
-        let mut keys = Vec::with_capacity(children.len());
-        let mut distinct = Vec::new();
-        let mut seen = HashSet::new();
-        for child in children {
-            let key = self.foreign.tuple_of(child)?;
-            if key.is_null() {
-                keys.push(None);
-                continue;
-            }
-            if seen.insert(key.clone()) {
-                distinct.push(key.clone());
-            }
-            keys.push(Some(key));
-        }
+        let keys = self.foreign.eager_keys(children)?;
+        let distinct = support::distinct_keys(&keys);
 
         let mut dictionary: HashMap<KeyTuple, N> = HashMap::new();
         if !distinct.is_empty() {
             let query = clauses(self.related_query());
             for chunk in distinct.chunks(self.owner.chunk()) {
-                let condition = self.owner.is_in_tuples(N::META.table, chunk)?;
+                let condition = self
+                    .owner
+                    .tuple_condition(N::META.table, chunk.iter().copied())?;
                 for related in query.clone().filter(condition).get().await? {
                     dictionary.insert(self.owner.tuple_of(&related)?, related);
                 }
