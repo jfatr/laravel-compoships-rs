@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use laravel::Application;
 use laravel::db::{self, Values};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
-use laravel::str::Uuid;
+use laravel::str::{Ulid, Uuid};
 use laravel::time::Timestamp;
 use laravel_compoships::{BelongsTo, HasMany, HasOne, belongs_to, has_many, has_one};
 
@@ -70,6 +70,43 @@ pub struct Note {
     pub booking_id: Option<i64>,
     pub vehicle_id: Option<i64>,
     pub body: String,
+}
+
+/// A model keyed by a ULID, part of the composite key of [`Revision`].
+#[model]
+pub struct Document {
+    pub id: Ulid,
+    pub booking_id: i64,
+}
+
+/// `document_id` is a string column that holds a [`Document`]'s ULID, in lowercase since
+/// laravel-rust 0.4.
+#[model]
+pub struct Revision {
+    pub id: i64,
+    pub document_id: String,
+    pub booking_id: i64,
+}
+
+impl Document {
+    pub fn revisions() -> HasMany<Document, Revision> {
+        has_many(
+            Revision::query,
+            ["document_id", "booking_id"],
+            ["id", "booking_id"],
+        )
+        .constrain(|query| query.order_by(Revision::id))
+    }
+}
+
+impl Revision {
+    pub fn document() -> BelongsTo<Revision, Document> {
+        belongs_to(
+            Document::query,
+            ["document_id", "booking_id"],
+            ["id", "booking_id"],
+        )
+    }
 }
 
 impl User {
@@ -440,6 +477,7 @@ macro_rules! scenario_tests {
             eager_loading_one_column_over_a_thousand_parents,
             save_through_primary_key,
             save_of_a_deleted_row,
+            ulid_key_part,
         );
     };
     ($attributes:tt app = $app:path; $($name:ident),+ $(,)?) => {
