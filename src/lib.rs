@@ -51,9 +51,9 @@
 //! # Ok(()) }
 //! ```
 //!
-//! laravel-rust 0.3 keeps its relation registry (`with`, `has`, `load`) to the relations that
-//! `#[model]` generates, so these relations load through their own methods: `get`, `eager_load`
-//! and `exists`.
+//! laravel-rust 0.4 keeps its relation registry (`with`, `with_where`, `with_required`, `has`,
+//! `load`, `load_where`) to the relations that `#[model]` generates, so these relations load through
+//! their own methods: `get`, `eager_load`, `eager_load_with` and `exists`.
 //!
 //! [`CompositeKey`], [`KeyTuple`] and [`KeyPart`] are public so another crate can take composite
 //! keys, as has-many-deep takes compoships' arrays of columns.

@@ -4,6 +4,8 @@
 use laravel::db::{self, Values};
 use laravel_compoships::{CompositeKey, has_many};
 
+use laravel::str::Ulid;
+
 use super::*;
 
 /// `Allocation::trackingTasks` matches both columns.
@@ -648,5 +650,53 @@ pub async fn save_of_a_deleted_row() -> laravel::Result<()> {
     let error = relation.save(&parent, &mut child).await.unwrap_err();
     assert!(error.to_string().contains("gone"), "{error}");
     assert_eq!(child.id, 7);
+    Ok(())
+}
+
+/// A ULID is part of the key on one side and a string column on the other. laravel-rust 0.4 binds
+/// and displays a `Ulid` in lowercase, so the column a create writes, the query's condition and the
+/// grouping of an eager load all see the same text.
+pub async fn ulid_key_part() -> laravel::Result<()> {
+    let first: Ulid = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse()?;
+    let second = laravel::str::ulid();
+    db::table("documents")
+        .insert(vec![
+            Values::new().set("id", first).set("booking_id", 1),
+            Values::new().set("id", second).set("booking_id", 1),
+        ])
+        .await?;
+    let documents = Document::query().order_by(Document::id).get().await?;
+    assert_eq!(documents.len(), 2);
+    let document = documents
+        .iter()
+        .find(|document| document.id == first)
+        .unwrap();
+
+    let created = Document::revisions()
+        .create(document, |values| values)
+        .await?;
+    assert_eq!(created.document_id, "01arz3ndektsv4rrffq69g5fav");
+    assert_eq!(created.booking_id, 1);
+
+    let lazy = Document::revisions().get(document).await?;
+    assert_eq!(
+        lazy.iter().map(|revision| revision.id).collect::<Vec<_>>(),
+        [created.id]
+    );
+    let eager = Document::revisions().eager_load(&documents).await?;
+    for (candidate, revisions) in documents.iter().zip(&eager) {
+        let ids: Vec<i64> = revisions.iter().map(|revision| revision.id).collect();
+        let expected = if candidate.id == first {
+            vec![created.id]
+        } else {
+            vec![]
+        };
+        assert_eq!(ids, expected, "{}", candidate.id);
+    }
+
+    let owner = Revision::document().get(&created).await?;
+    assert_eq!(owner.map(|document| document.id), Some(first));
+    let owners = Revision::document().eager_load(&[created]).await?;
+    assert_eq!(owners[0].as_ref().map(|document| document.id), Some(first));
     Ok(())
 }

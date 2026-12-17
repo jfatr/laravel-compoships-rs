@@ -19,7 +19,8 @@ use laravel::db::Value;
 pub enum KeyPart {
     /// An integer of any width and sign.
     Integer(i128),
-    /// A text, or the text of a UUID or a ULID.
+    /// A text, or the text of a UUID or a ULID. A ULID's text is lowercase, as laravel-rust binds
+    /// and stores it, so it matches a string column that holds the same ULID.
     Text(String),
 }
 

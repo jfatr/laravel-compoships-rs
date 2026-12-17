@@ -11,12 +11,14 @@ one, and this crate does the same for laravel-rust.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.3", features = ["database-sqlite"] }
-laravel-compoships-rs = { git = "https://github.com/jfatr/laravel-compoships-rs", default-features = false }
+laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
+laravel-compoships-rs = { version = "0.3", default-features = false }
 ```
 
-Requires Rust 1.99 and laravel-rust 0.3. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.3.x application. The crate's `database-sqlite` (default),
+Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.4.x application. An application still on laravel-rust 0.3 stays on
+`laravel-compoships-rs = "0.2"` (0.2.1 on crates.io): a crate built for another laravel-rust minor
+brings a second copy of the framework, whose models and errors don't fit the application's. The crate's `database-sqlite` (default),
 `database-postgres` and `database-mysql` features are for building it on its own: an application
 picks its driver on its own `laravel` dependency and takes this crate with
 `default-features = false`, or Cargo's feature unification adds SQLite to a PostgreSQL or MySQL
@@ -190,7 +192,7 @@ staudenmeir/eloquent-has-many-deep integrates with compoships for composite keys
 | Relation with only NULL values | relates nothing | relates nothing |
 | Eager loading (`with`, `load`) | ✓ | ✓ `eager_load`, `eager_load_with` (laravel-rust's `with`/`load` only know `#[model]` relations) |
 | Eager load chunking | — (`whereIn` with every tuple; Oracle chunks of 1000) | ✓ at most 1000 bound values per query |
-| Matching keys across types (`1` vs `"1"`) | by string concatenation (`implode('-')`), which can also collide (`"1-2"`) | integers of any width compare as integers, texts/UUIDs/ULIDs as text; `1` doesn't match `"1"`; no collisions. The query compares the columns' own types, so on PostgreSQL relate a `uuid` column to a `uuid` column, not to `text` |
+| Matching keys across types (`1` vs `"1"`) | by string concatenation (`implode('-')`), which can also collide (`"1-2"`) | integers of any width compare as integers, texts/UUIDs/ULIDs as text; `1` doesn't match `"1"`; no collisions. The query compares the columns' own types, so on PostgreSQL relate a `uuid` column to a `uuid` column, not to `text`. A ULID is its lowercase text, as laravel-rust 0.4 stores it: lowercase the uppercase ULIDs an earlier version stored, keys and the columns that reference them, as laravel-rust's upgrade guide says |
 | `belongsTo` eager load with duplicate owner keys | last row wins | last row wins |
 | `has`, `doesntHave`, `whereHas` | ✓ | ✓ `exists`, `!exists`, `exists_where` |
 | `has('relation', '>=', n)` | ✓ | ✓ `count()?.ge(n)`, `count_where` |
