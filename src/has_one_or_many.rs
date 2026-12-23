@@ -154,7 +154,7 @@ impl<P: Model, N: Model> HasOneOrMany<P, N> {
             Box::pin(async move {
                 let key = relation.parent_key(&parent)?;
                 for mut child in children.create().await? {
-                    model::update(&mut child, &relation.foreign, key.values()).await?;
+                    model::fill(&mut child, &relation.foreign, key.values()).await?;
                 }
                 Ok(())
             })

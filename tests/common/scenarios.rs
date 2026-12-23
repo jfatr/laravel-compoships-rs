@@ -1,10 +1,12 @@
 //! The scenarios of the PHP package's tests (`ComposhipsTest`, `HasManyTest`, `BelongsToTest`),
 //! and the cases its README states, each an `async fn` that runs on the current application.
 
-use laravel::db::{self, Values};
-use laravel_compoships::{CompositeKey, has_many};
-
+use laravel::ai;
+use laravel::db::{self, Values, Vector};
+use laravel::model::update;
 use laravel::str::Ulid;
+use laravel::time::Timestamp;
+use laravel_compoships::{CompositeKey, has_many};
 
 use super::*;
 
@@ -653,7 +655,7 @@ pub async fn save_of_a_deleted_row() -> laravel::Result<()> {
     Ok(())
 }
 
-/// A ULID is part of the key on one side and a string column on the other. laravel-rust 0.4 binds
+/// A ULID is part of the key on one side and a string column on the other. laravel-rust binds
 /// and displays a `Ulid` in lowercase, so the column a create writes, the query's condition and the
 /// grouping of an eager load all see the same text.
 pub async fn ulid_key_part() -> laravel::Result<()> {
@@ -698,5 +700,299 @@ pub async fn ulid_key_part() -> laravel::Result<()> {
     assert_eq!(owner.map(|document| document.id), Some(first));
     let owners = Revision::document().eager_load(&[created]).await?;
     assert_eq!(owners[0].as_ref().map(|document| document.id), Some(first));
+    Ok(())
+}
+
+/// laravel-rust 0.5 runs a query again when its connection drops, except inside a transaction, so
+/// each write runs in one: a repeated insert would add a second row.
+pub async fn writes_run_in_a_transaction() -> laravel::Result<()> {
+    let queries = record_queries();
+    let check = |write: &str| {
+        let recorded = take(&queries);
+        // Where the test itself runs in a transaction, the write's own is a savepoint.
+        let level = |sql: Option<&String>, names: [&str; 2]| {
+            sql.is_some_and(|sql| names.iter().any(|name| sql.starts_with(name)))
+        };
+        assert!(
+            recorded.len() > 2
+                && level(recorded.first(), ["BEGIN", "SAVEPOINT"])
+                && level(recorded.last(), ["COMMIT", "RELEASE"]),
+            "{write}: {recorded:#?}"
+        );
+    };
+    let parent = allocation(2).await?;
+    let (mut child, mut moved) = (task(5).await?, [task(6).await?]);
+    take(&queries);
+
+    Allocation::tracking_tasks()
+        .create(&parent, |values| values)
+        .await?;
+    check("create");
+    Allocation::notes()
+        .create(&parent, |values| values.set("body", "hello"))
+        .await?;
+    check("create with a generated key");
+    Allocation::tracking_tasks()
+        .save(&parent, &mut child)
+        .await?;
+    check("save");
+    Allocation::tracking_tasks()
+        .save_many(&parent, &mut moved)
+        .await?;
+    check("save_many");
+    TrackingTask::allocation()
+        .associate(&mut child, &parent)
+        .await?;
+    check("associate");
+    TrackingTask::allocation().dissociate(&mut child).await?;
+    check("dissociate");
+    Ok(())
+}
+
+/// Every query of a load is a `select`, which laravel-rust can repeat without changing anything.
+pub async fn loads_only_read() -> laravel::Result<()> {
+    let (parents, children) = (allocations().await?, tasks().await?);
+    let queries = record_queries();
+    Allocation::tracking_tasks().get(&parents[0]).await?;
+    Allocation::tracking_tasks().eager_load(&parents).await?;
+    Allocation::tracking_task().get(&parents[0]).await?;
+    Allocation::tracking_task().eager_load(&parents).await?;
+    TrackingTask::allocation().get(&children[0]).await?;
+    TrackingTask::allocation().eager_load(&children).await?;
+    Allocation::query()
+        .filter(
+            Allocation::tracking_tasks().exists()? & Allocation::tracking_tasks().count()?.ge(1),
+        )
+        .get()
+        .await?;
+    let recorded = take(&queries);
+    assert_eq!(recorded.len(), 7, "{recorded:#?}");
+    assert!(
+        recorded.iter().all(|sql| sql.starts_with("select ")),
+        "{recorded:#?}"
+    );
+    Ok(())
+}
+
+/// An `updated_at` that the application sets is kept, by a create, an update of the relation's query
+/// and a factory's children. `save` and `associate` set it to now, as Eloquent's `save` does.
+pub async fn explicit_timestamps_are_kept() -> laravel::Result<()> {
+    let past: Timestamp = "2020-01-02T03:04:05Z".parse()?;
+    let parent = allocation(2).await?;
+    let relation = Allocation::tracking_tasks();
+
+    let created = relation
+        .create(&parent, |values| {
+            values.set("created_at", past).set("updated_at", past)
+        })
+        .await?;
+    assert_eq!(
+        (created.created_at, created.updated_at),
+        (Some(past), Some(past))
+    );
+
+    relation
+        .query(&parent)?
+        .update_values(Values::new().set("label", "new").set("updated_at", past))
+        .await?;
+    for task in relation.get(&parent).await? {
+        assert_eq!(
+            (task.label.as_deref(), task.updated_at),
+            (Some("new"), Some(past))
+        );
+    }
+
+    let mut child = task(6).await?;
+    update!(child {
+        updated_at: Some(past)
+    })
+    .await?;
+    assert_eq!(child.updated_at, Some(past));
+    relation.save(&parent, &mut child).await?;
+    assert!(child.updated_at > Some(past));
+    update!(child {
+        updated_at: Some(past)
+    })
+    .await?;
+    TrackingTask::allocation()
+        .associate(&mut child, &parent)
+        .await?;
+    assert!(child.updated_at > Some(past));
+
+    let children = TrackingTask::factory()
+        .state(move |_, _| {
+            create!(TrackingTask {
+                updated_at: Some(past)
+            })
+        })
+        .count(2);
+    let parent = Allocation::factory()
+        .after_creating(relation.creating(children))
+        .create()
+        .await?;
+    let children = relation.get(&parent).await?;
+    assert_eq!(children.len(), 2);
+    for child in children {
+        assert_eq!(child.updated_at, Some(past));
+        assert!(child.created_at.is_some());
+    }
+    Ok(())
+}
+
+const WINE: &str = "Napa Valley wineries";
+const RUST: &str = "Rust web framework";
+const DIMENSIONS: usize = 8;
+
+/// The `photos` table, and the fake that embeds the texts of the searches.
+async fn embedded_photos() -> laravel::Result<ai::EmbeddingsFake> {
+    let connection = db::default_connection()?;
+    for sql in [
+        "create extension if not exists vector",
+        "create table photos (id bigint primary key, booking_id bigint, vehicle_id bigint, \
+         embedding vector(8) not null)",
+    ] {
+        connection.query(sql).unprepared().await?;
+    }
+    let photo = |id: i64, booking: i64, vehicle: Option<i64>, caption: &str| {
+        let embedding = Vector::from(ai::fake_embedding_for(caption, DIMENSIONS).to_vec());
+        Values::new()
+            .set("id", id)
+            .set("booking_id", booking)
+            .set("vehicle_id", vehicle)
+            .set("embedding", db::vector(embedding))
+    };
+    // Allocations 1 and 5 are (1, 10), 2 is (1, 11) and 3 is (2, NULL). No allocation is (9, 9).
+    db::table("photos")
+        .insert(vec![
+            photo(1, 1, Some(10), WINE),
+            photo(2, 1, Some(10), RUST),
+            photo(3, 1, Some(11), RUST),
+            photo(4, 2, None, WINE),
+            photo(5, 9, Some(9), WINE),
+        ])
+        .await?;
+    Ok(ai::fake_embeddings().reply_with(|request| {
+        request
+            .texts()
+            .into_iter()
+            .map(|text| ai::fake_embedding_for(text, DIMENSIONS))
+            .collect::<Vec<_>>()
+    }))
+}
+
+fn photo_ids(photos: &[Photo]) -> Vec<i64> {
+    let mut ids: Vec<i64> = photos.iter().map(|photo| photo.id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// laravel-rust 0.5 keeps a text given to `similar_to` or `cosine_distance` out of the SQL and its
+/// bindings until the query runs. It must reach the database from every query of a relation, in its
+/// place among the key's bindings. Only PostgreSQL has vectors here, with pgvector.
+pub async fn searches_by_text() -> laravel::Result<()> {
+    if db::default_connection()?.driver() != db::Driver::Postgres {
+        return Ok(());
+    }
+    let fake = embedded_photos().await?;
+    let about = |text: &str| Photo::embedding.cosine_distance(text).le(0.1);
+    let parents = allocations().await?;
+
+    // The photos of allocations 1 to 6, then the allocations and the photos that `has` finds: a NULL
+    // part matches nothing there.
+    for (text, expected, having, shared) in [
+        (
+            WINE,
+            [vec![1], vec![], vec![4], vec![], vec![1], vec![]],
+            vec![1, 5],
+            vec![1, 2, 5],
+        ),
+        (
+            RUST,
+            [vec![2], vec![3], vec![], vec![], vec![2], vec![]],
+            vec![1, 2, 5],
+            vec![1, 2, 3],
+        ),
+    ] {
+        let similar =
+            move |query: db::Builder<Photo>| query.similar_to(Photo::embedding, text, 0.9);
+        let constrained = Allocation::photos().constrain(similar);
+
+        // Lazy, with the text after the parent's key among the bindings, and before it.
+        for (parent, ids) in parents.iter().zip(&expected) {
+            let found = similar(Allocation::photos().query(parent)?).get().await?;
+            assert_eq!(&photo_ids(&found), ids, "query: {text}");
+            assert_eq!(
+                &photo_ids(&constrained.get(parent).await?),
+                ids,
+                "get: {text}"
+            );
+        }
+        for loaded in [
+            Allocation::photos()
+                .eager_load_with(&parents, similar)
+                .await?,
+            constrained.eager_load(&parents).await?,
+        ] {
+            let ids: Vec<_> = loaded.iter().map(|photos| photo_ids(photos)).collect();
+            assert_eq!(ids, expected, "eager_load: {text}");
+        }
+
+        // In a subquery of the parent's query, between other bindings.
+        for condition in [
+            constrained.exists()?,
+            Allocation::photos().exists_where(about(text))?,
+            constrained.count()?.ge(1),
+            Allocation::photos().count_where(about(text))?.ge(1),
+        ] {
+            let found = Allocation::query()
+                .filter(Allocation::id.gt(0))
+                .filter(condition)
+                .filter(Allocation::id.lt(100))
+                .order_by(Allocation::id)
+                .get()
+                .await?;
+            assert_eq!(found.ids(), having, "{text}");
+        }
+        // In the derived table of a self-relation.
+        for condition in [
+            Photo::same_key().exists_where(about(text))?,
+            Photo::same_key().constrain(similar).count()?.ge(1),
+        ] {
+            let found = Photo::query()
+                .filter(Photo::id.gt(0))
+                .filter(condition)
+                .filter(Photo::id.lt(100))
+                .get()
+                .await?;
+            assert_eq!(photo_ids(&found), shared, "self-relation: {text}");
+        }
+    }
+
+    // The key's own conditions, next to a text on the outer query.
+    let owned = Photo::query()
+        .filter(about(WINE))
+        .filter(Photo::allocation().exists()?)
+        .get()
+        .await?;
+    assert_eq!(photo_ids(&owned), [1]);
+
+    // Two texts in one query, each in its place: it filters by both and orders by one.
+    let nearest = Allocation::photos()
+        .query(&parents[0])?
+        .filter(about(WINE) | about(RUST))
+        .order_by(Photo::embedding.cosine_distance(RUST))
+        .get()
+        .await?;
+    let nearest: Vec<i64> = nearest.iter().map(|photo| photo.id).collect();
+    assert_eq!(nearest, [2, 1]);
+
+    // Building a relation or its conditions embeds nothing.
+    let unused = "Never searched";
+    let _ = Allocation::photos().exists_where(about(unused))?;
+    let _ = Allocation::photos()
+        .query(&parents[0])?
+        .filter(about(unused));
+    fake.assert_generated(|request| request.contains(WINE));
+    fake.assert_not_generated(|request| request.contains(unused));
     Ok(())
 }

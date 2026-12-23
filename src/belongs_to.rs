@@ -229,7 +229,9 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
     /// by name only through `Values`, so this writes them at once, by an update of the model's
     /// table by key: it sets `updated_at`, runs no hooks and dispatches no event. Only the foreign
     /// columns are written, and `child` is then replaced by the row read back: write any other
-    /// change with the model's own `update()` first.
+    /// change with the model's own `update()` first. The update and the read run in one transaction,
+    /// which laravel-rust doesn't repeat when the connection drops. When it fails, `child` stays as
+    /// it was.
     ///
     /// # Errors
     ///
@@ -242,7 +244,7 @@ impl<C: Model, N: Model> BelongsTo<C, N> {
 
     /// Sets `child`'s foreign columns to NULL and reads `child` back, as compoships' `dissociate`
     /// followed by `save`. Like [`associate`](Self::associate), it writes at once, only the foreign
-    /// columns, with no hooks and no event.
+    /// columns, with no hooks and no event, in one transaction.
     ///
     /// # Errors
     ///

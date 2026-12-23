@@ -133,6 +133,11 @@ macro_rules! shared {
             /// dispatched. A model whose key is a `String`, which a create must set, can't be created
             /// this way: create it with its own `create`, then [`save`](Self::save) it.
             ///
+            /// The insert and the read run in one transaction, or in a savepoint of the open one, so
+            /// laravel-rust doesn't repeat them when the connection drops: the create returns the
+            /// error, and [`is_lost_connection`](laravel::db::is_lost_connection) recognizes it.
+            /// When the connection drops during the commit, the row may have been stored.
+            ///
             /// # Errors
             ///
             /// Returns an error when the definition is wrong, the insert fails, or the row can't be
@@ -153,6 +158,9 @@ macro_rules! shared {
             /// and dispatches no event. Only the foreign columns are written, and `related` is then
             /// replaced by the row read back: laravel-rust models have no unsaved attributes, so
             /// write any other change with the model's own `update()` first.
+            ///
+            /// It runs in one transaction, as [`create`](Self::create). When it fails, `related` stays
+            /// as it was.
             ///
             /// # Errors
             ///
@@ -185,9 +193,9 @@ macro_rules! shared {
             /// ```
             ///
             /// The children are created by their own factory, then their foreign columns are set to
-            /// the parent's key, as [`save`](Self::save) writes them: no hooks run and no `Updated`
-            /// event is dispatched for that write. Their factory must give those columns a value when
-            /// they are required.
+            /// the parent's key, as [`save`](Self::save) writes them but with `updated_at` left as the
+            /// factory set it: no hooks run and no `Updated` event is dispatched for that write.
+            /// Their factory must give those columns a value when they are required.
             pub fn creating(&self, children: Many<N>) -> Creating<P> {
                 Box::new(self.0.creating(children))
             }

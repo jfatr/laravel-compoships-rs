@@ -20,7 +20,7 @@ itself. Review every change against these rules.
 
 ## laravel-rust
 
-7. Depend on `laravel-rust` with a caret requirement (`version = "0.4"`), never an exact pin (`=0.4.x`):
+7. Depend on `laravel-rust` with a caret requirement (`version = "0.5"`), never an exact pin (`=0.5.x`):
    an exact pin cannot be combined with applications on a newer patch.
 8. Use the framework's public facade (`laravel::…`), never `laravel-rust-database` directly and never a
    `#[doc(hidden)]` item (`__name`, `CreateBuilder`, `AnyRelation`). The relation registry (`with`,
@@ -28,7 +28,8 @@ itself. Review every change against these rules.
    their own methods (`get`, `eager_load`, `exists`).
 9. Writes by column name go through `Values` on a query of the model's table (`src/support/model.rs`),
    because the builders that set a column by name are hidden. Every such write is documented as
-   running no hooks and dispatching no event.
+   running no hooks and dispatching no event, and runs with its read back in one transaction on the
+   model's connection: the framework repeats a query that loses its connection outside a transaction.
 
 ## Shared primitives
 
@@ -48,7 +49,8 @@ itself. Review every change against these rules.
 
 12. A bug fix comes with a regression test. Integration tests run a real laravel-rust application on
     in-memory SQLite (`tests/common`); every scenario also runs on PostgreSQL and MySQL
-    (`tests/postgres.rs`, `tests/mysql.rs`, ignored unless their URL is set).
+    (`tests/postgres.rs`, `tests/mysql.rs`, ignored unless their URL is set). Those two also lose the
+    connection during each write (`tests/common/lost_connection.rs`); a new write gets a case there.
 13. A change to the public API updates the README example and the comparison table.
 14. `Cargo.lock` stays committed, including for this library, so CI and advisory checks are
     reproducible.
