@@ -51,7 +51,7 @@
 //! # Ok(()) }
 //! ```
 //!
-//! laravel-rust 0.4 keeps its relation registry (`with`, `with_where`, `with_required`, `has`,
+//! laravel-rust 0.5 keeps its relation registry (`with`, `with_where`, `with_required`, `has`,
 //! `load`, `load_where`) to the relations that `#[model]` generates, so these relations load through
 //! their own methods: `get`, `eager_load`, `eager_load_with` and `exists`.
 //!

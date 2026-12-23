@@ -11,18 +11,18 @@ one, and this crate does the same for laravel-rust.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
-laravel-compoships-rs = { version = "0.3", default-features = false }
+laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
+laravel-compoships-rs = { version = "0.4", default-features = false }
 ```
 
-Requires Rust 1.99 and laravel-rust 0.4. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.4.x application. An application still on laravel-rust 0.3 stays on
-`laravel-compoships-rs = "0.2"` (0.2.1 on crates.io): a crate built for another laravel-rust minor
-brings a second copy of the framework, whose models and errors don't fit the application's. The crate's `database-sqlite` (default),
-`database-postgres` and `database-mysql` features are for building it on its own: an application
-picks its driver on its own `laravel` dependency and takes this crate with
-`default-features = false`, or Cargo's feature unification adds SQLite to a PostgreSQL or MySQL
-application.
+Requires Rust 1.99 and laravel-rust 0.5. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.5.x application. An application still on laravel-rust 0.4 stays on
+`laravel-compoships-rs = "0.3"`, and one on laravel-rust 0.3 on `"0.2"`: a crate built for another
+laravel-rust minor brings a second copy of the framework, whose models and errors don't fit the
+application's. The crate's `database-sqlite` (default), `database-postgres` and `database-mysql`
+features are for building it on its own: an application picks its driver on its own `laravel`
+dependency and takes this crate with `default-features = false`, or Cargo's feature unification adds
+SQLite to a PostgreSQL or MySQL application.
 
 ## Example
 
@@ -170,7 +170,18 @@ compoships supports nullable key columns, with the semantics this crate keeps:
   write only the foreign columns, by an update of the row by key (with `updated_at`), and read the
   row back, so a change to another field must be written with the model's own `update()` first.
   None of them runs the model's hooks or dispatches its events, nor does the write of a factory's
-  children through `creating`.
+  children through `creating`, which leaves `updated_at` as their factory set it.
+- **Lost connections**: laravel-rust runs a query again when its connection drops, but never inside a
+  transaction. A repeated load changes nothing. A repeated write could insert a second row, so each
+  `create`, `save`, `associate` and `dissociate` runs in one transaction, or in a savepoint of the
+  open one: if the connection drops it fails with an error that `laravel::db::is_lost_connection`
+  recognizes, and the database rolls it back. The exception is a connection lost during the commit:
+  the write returns the same error, but may have been stored, so read the row before you repeat a
+  `create`. `save_many` runs one transaction for each model.
+- **Vector searches**: a text given to `similar_to` or `cosine_distance` (laravel-rust's `ai`
+  feature) works in every query of a relation: on `query(..)?`, in `eager_load_with`, `constrain`,
+  `exists_where` and `count_where`. laravel-rust embeds it when the query runs, on the databases whose
+  vectors it supports.
 
 ## Composite keys for other crates
 
@@ -192,7 +203,7 @@ staudenmeir/eloquent-has-many-deep integrates with compoships for composite keys
 | Relation with only NULL values | relates nothing | relates nothing |
 | Eager loading (`with`, `load`) | ✓ | ✓ `eager_load`, `eager_load_with` (laravel-rust's `with`/`load` only know `#[model]` relations) |
 | Eager load chunking | — (`whereIn` with every tuple; Oracle chunks of 1000) | ✓ at most 1000 bound values per query |
-| Matching keys across types (`1` vs `"1"`) | by string concatenation (`implode('-')`), which can also collide (`"1-2"`) | integers of any width compare as integers, texts/UUIDs/ULIDs as text; `1` doesn't match `"1"`; no collisions. The query compares the columns' own types, so on PostgreSQL relate a `uuid` column to a `uuid` column, not to `text`. A ULID is its lowercase text, as laravel-rust 0.4 stores it: lowercase the uppercase ULIDs an earlier version stored, keys and the columns that reference them, as laravel-rust's upgrade guide says |
+| Matching keys across types (`1` vs `"1"`) | by string concatenation (`implode('-')`), which can also collide (`"1-2"`) | integers of any width compare as integers, texts/UUIDs/ULIDs as text; `1` doesn't match `"1"`; no collisions. The query compares the columns' own types, so on PostgreSQL relate a `uuid` column to a `uuid` column, not to `text`. A ULID is its lowercase text, as laravel-rust stores it since 0.4: lowercase the uppercase ULIDs an earlier version stored, keys and the columns that reference them, as laravel-rust's upgrade guide says |
 | `belongsTo` eager load with duplicate owner keys | last row wins | last row wins |
 | `has`, `doesntHave`, `whereHas` | ✓ | ✓ `exists`, `!exists`, `exists_where` |
 | `has('relation', '>=', n)` | ✓ | ✓ `count()?.ge(n)`, `count_where` |
@@ -221,7 +232,8 @@ staudenmeir/eloquent-has-many-deep integrates with compoships for composite keys
 
 `scripts/check` runs every check a change must pass: formatting, clippy with `-D warnings`, the unit
 and integration tests (in-memory SQLite), doctests, docs and `cargo publish --dry-run`. The same
-scenarios run on PostgreSQL and MySQL when their URL is set:
+scenarios run on PostgreSQL and MySQL when their URL is set, with tests that lose the connection
+during each read and write. PostgreSQL needs the pgvector extension, for the vector searches:
 
 ```sh
 COMPOSHIPS_TEST_MYSQL_URL=mysql://root@127.0.0.1/compoships_test \

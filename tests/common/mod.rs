@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use laravel::Application;
-use laravel::db::{self, Values};
+use laravel::db::{self, Values, Vector};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::str::{Ulid, Uuid};
 use laravel::time::Timestamp;
@@ -88,6 +88,35 @@ pub struct Revision {
     pub booking_id: i64,
 }
 
+/// A photo of a vehicle's booking, with the embedding of its caption. Only PostgreSQL has its table,
+/// which [`scenarios::searches_by_text`] creates with pgvector.
+#[model]
+pub struct Photo {
+    pub id: i64,
+    pub booking_id: Option<i64>,
+    pub vehicle_id: Option<i64>,
+    pub embedding: Vector,
+}
+
+impl Photo {
+    /// The photos of the same key, a relation of a table to itself.
+    pub fn same_key() -> HasMany<Photo, Photo> {
+        has_many(
+            Photo::query,
+            ["booking_id", "vehicle_id"],
+            ["booking_id", "vehicle_id"],
+        )
+    }
+
+    pub fn allocation() -> BelongsTo<Photo, Allocation> {
+        belongs_to(
+            Allocation::query,
+            ["booking_id", "vehicle_id"],
+            ["booking_id", "vehicle_id"],
+        )
+    }
+}
+
 impl Document {
     pub fn revisions() -> HasMany<Document, Revision> {
         has_many(
@@ -158,6 +187,14 @@ impl Allocation {
     /// `Allocation::space`, a relation on one column.
     pub fn space() -> HasOne<Allocation, Space> {
         has_one(Space::query, "booking_id", "booking_id")
+    }
+
+    pub fn photos() -> HasMany<Allocation, Photo> {
+        has_many(
+            Photo::query,
+            ["booking_id", "vehicle_id"],
+            ["booking_id", "vehicle_id"],
+        )
     }
 
     pub fn notes() -> HasMany<Allocation, Note> {
@@ -439,6 +476,8 @@ pub fn ids_of<M>(models: &[Option<M>], id: impl Fn(&M) -> i64) -> Vec<Option<i64
     models.iter().map(|model| model.as_ref().map(&id)).collect()
 }
 
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+pub mod lost_connection;
 pub mod scenarios;
 
 /// One test per scenario of [`scenarios`], on the application that `app` returns.
@@ -478,6 +517,10 @@ macro_rules! scenario_tests {
             save_through_primary_key,
             save_of_a_deleted_row,
             ulid_key_part,
+            writes_run_in_a_transaction,
+            loads_only_read,
+            explicit_timestamps_are_kept,
+            searches_by_text,
         );
     };
     ($attributes:tt app = $app:path; $($name:ident),+ $(,)?) => {

@@ -79,3 +79,14 @@ fn tuple_arity_is_checked() {
     let error = key.is_in("allocations", [[1_i64]]).unwrap_err();
     assert!(error.to_string().contains("got 1"), "{error}");
 }
+
+/// The writes' futures are `Send`, as a request handler or a queued job needs. Only compiled.
+#[allow(dead_code)]
+fn writes_are_send(parent: &Allocation, child: &mut TrackingTask, note: &mut Note) {
+    fn send(_: impl Send) {}
+    send(Allocation::tracking_tasks().create(parent, |values| values));
+    send(Allocation::notes().save(parent, note));
+    send(Allocation::tracking_tasks().save_many(parent, std::slice::from_mut(child)));
+    send(TrackingTask::allocation().associate(child, parent));
+    send(TrackingTask::allocation().dissociate(child));
+}
