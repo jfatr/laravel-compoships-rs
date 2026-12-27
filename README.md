@@ -11,12 +11,14 @@ one, and this crate does the same for laravel-rust.
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
-laravel-compoships-rs = { version = "0.4", default-features = false }
+laravel = { package = "laravel-rust", version = "0.7", features = ["database-sqlite"] }
+laravel-compoships-rs = { version = "0.5", default-features = false }
 ```
 
-Requires Rust 1.99 and laravel-rust 0.5. The dependency on laravel-rust is a caret requirement, so
-it combines with any 0.5.x application. An application still on laravel-rust 0.4 stays on
+For Laravel Rust 0.5 applications, keep `laravel-compoships-rs` on the 0.4.x series.
+
+Requires Rust 1.99 and laravel-rust 0.7. The dependency on laravel-rust is a caret requirement, so
+it combines with any 0.7.x application. An application still on laravel-rust 0.4 stays on
 `laravel-compoships-rs = "0.3"`, and one on laravel-rust 0.3 on `"0.2"`: a crate built for another
 laravel-rust minor brings a second copy of the framework, whose models and errors don't fit the
 application's. The crate's `database-sqlite` (default), `database-postgres` and `database-mysql`
